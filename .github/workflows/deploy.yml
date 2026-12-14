@@ -1,0 +1,60 @@
+name: Build and Publish LoRaRF Wheel
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build-and-publish:
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'codeberg-tiny' }}
+    outputs:
+      version: ${{ steps.record-version.outputs.version }}
+    steps:
+      - name: Checkout LoRaRF-Python
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: python -m pip install --upgrade pip build setuptools_scm twine
+
+      - name: Build wheel
+        env:
+          REF_TAG: ${{ github.ref_name }}
+        run: |
+          # Use the exact pushed tag (without leading 'v') for setuptools_scm
+          # to prevent git describe picking older co-located tags on the same commit
+          VERSION="${REF_TAG#v}"
+          echo "Building wheel with version override: $VERSION"
+          SETUPTOOLS_SCM_PRETEND_VERSION="$VERSION" python -m build --wheel
+
+      - name: Publish to Codeberg PyPI Registry
+        env:
+          PACKAGE_TOKEN: ${{ secrets.VERSION_TOKEN }}
+          VERSION_TOKEN: ${{ secrets.VERSION_TOKEN }}
+        run: |
+          TOKEN="${PACKAGE_TOKEN:-$VERSION_TOKEN}"
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Weder PACKAGE_TOKEN noch VERSION_TOKEN ist in den Repo-Secrets hinterlegt!"
+            exit 1
+          fi
+
+          export TWINE_USERNAME="JPT5"
+          export TWINE_PASSWORD="$TOKEN"
+          export TWINE_REPOSITORY_URL="https://codeberg.org/api/packages/JPT5/pypi"
+
+          output=$(twine upload dist/*.whl 2>&1) || {
+            status=$?
+            echo "$output"
+            if echo "$output" | grep -qiE "already exists"; then
+              echo "Notice: Package version already exists in registry, continuing..."
+            else
+              exit $status
+            fi
+          }
+          echo "$output"
